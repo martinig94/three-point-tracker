@@ -46,6 +46,13 @@ st.title("Three-point tracker")
 st.caption(f"Goal: {GOAL} made threes together by {SEASON_END:%d %B %Y}")
 
 engine = get_engine()
+if engine.dialect.name == "sqlite":
+    st.warning(
+        "DATABASE_URL is not set, so entries go to a local file. On Streamlit "
+        "Cloud that file is erased whenever the app restarts or sleeps.",
+        title="Entries are not saved permanently",
+        icon=":material/warning:",
+    )
 
 with st.form("log_shots", border=True):
     player = st.segmented_control(
