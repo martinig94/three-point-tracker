@@ -14,7 +14,12 @@ from three_point_tracker.stats import (
     weekly_totals,
     weekly_trends,
 )
-from three_point_tracker.storage import create_tables, load_shots, log_shots
+from three_point_tracker.storage import (
+    apply_edits,
+    create_tables,
+    load_shots,
+    log_shots,
+)
 
 PLAYERS = ("Giulia", "Martina")
 UNASSIGNED = "Not specified"
@@ -68,6 +73,32 @@ shots = load_shots(engine)
 if shots.empty:
     st.info("No shots logged yet. Add the first entry above.")
     st.stop()
+
+with (
+    st.expander("Edit previous entries", icon=":material/edit:"),
+    st.form("edit_shots", border=False),
+):
+    entries = shots.sort_values(["shot_date", "player"], ascending=[False, True])
+    edited_entries = st.data_editor(
+        entries,
+        column_config={
+            "shot_date": st.column_config.DateColumn("Date", format="DD MMM YYYY"),
+            "player": st.column_config.TextColumn("Made by"),
+            "made": st.column_config.NumberColumn(
+                "Threes made", min_value=0, step=1, required=True
+            ),
+        },
+        column_order=["shot_date", "player", "made"],
+        disabled=["shot_date", "player"],
+        num_rows="delete",
+        hide_index=True,
+        key="entries_editor",
+        alt="Logged entries, editable",
+    )
+    st.caption("Change a count, or select rows and delete them, then save.")
+    if st.form_submit_button("Save changes", icon=":material/save:"):
+        apply_edits(engine, entries, edited_entries)
+        st.rerun()
 
 team_shots = (
     shots.groupby("shot_date", as_index=False)["made"].sum().assign(player=TEAM)
@@ -145,3 +176,18 @@ st.caption("The dashed line shows the trend of the combined weekly total.")
 st.altair_chart(
     weekly_lines + team_trend_line, alt="Threes made per week with combined trend"
 )
+
+st.subheader("Total per person")
+person_totals = (
+    alt.Chart(totals.drop(TEAM).reset_index())
+    .mark_bar()
+    .encode(
+        x=alt.X(
+            "player:N", title=None, sort=list(SCORERS), axis=alt.Axis(labelAngle=0)
+        ),
+        y=alt.Y("made:Q", title="Threes made"),
+        color=series_color.legend(None),
+        tooltip=["player", "made"],
+    )
+)
+st.altair_chart(person_totals, alt="Total threes made per person")

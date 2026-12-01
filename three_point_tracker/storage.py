@@ -11,9 +11,12 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    and_,
+    bindparam,
     delete,
     insert,
     select,
+    update,
 )
 
 METADATA = MetaData()
@@ -59,6 +62,57 @@ def log_shots(engine: Engine, player: str, shot_date: date, made: int) -> None:
         connection.execute(
             insert(SHOTS_TABLE).values(player=player, shot_date=shot_date, made=made)
         )
+
+
+def _entry_parameters(entries: pd.DataFrame) -> list[dict[str, object]]:
+    """Convert entries into bind parameters for statements keyed by entry."""
+    return [
+        {
+            "entry_player": player,
+            "entry_date": shot_date.date(),
+            "entry_made": int(made),
+        }
+        for player, shot_date, made in zip(
+            entries["player"], entries["shot_date"], entries["made"], strict=True
+        )
+    ]
+
+
+def apply_edits(engine: Engine, original: pd.DataFrame, edited: pd.DataFrame) -> None:
+    """Persist corrections made to previously logged entries.
+
+    Rows missing from edited are deleted and rows whose made value differs
+    are updated, all in one transaction.
+
+    Args:
+        engine: SQLAlchemy engine connected to the tracker database
+        original: Entries as loaded, with columns player, shot_date and made
+        edited: The same entries after editing, keeping the original index;
+            rows may be removed and made values changed
+
+    Raises:
+        ValueError: If an edited made value is negative
+    """
+    removed = original.drop(edited.index)
+    changed = edited[edited["made"] != original.loc[edited.index, "made"]]
+    if (changed["made"] < 0).any():
+        raise ValueError("made must be non-negative")
+    is_entry = and_(
+        SHOTS_TABLE.c.player == bindparam("entry_player"),
+        SHOTS_TABLE.c.shot_date == bindparam("entry_date"),
+    )
+    with engine.begin() as connection:
+        if not removed.empty:
+            connection.execute(
+                delete(SHOTS_TABLE).where(is_entry), _entry_parameters(removed)
+            )
+        if not changed.empty:
+            connection.execute(
+                update(SHOTS_TABLE)
+                .where(is_entry)
+                .values(made=bindparam("entry_made")),
+                _entry_parameters(changed),
+            )
 
 
 def load_shots(engine: Engine) -> pd.DataFrame:
